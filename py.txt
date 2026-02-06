@@ -1,0 +1,546 @@
+import sys
+import mysql.connector
+from mysql.connector import Error
+from PyQt5.QtWidgets import *
+from PyQt5.QtCore import *
+from PyQt5.QtGui import *
+import hashlib
+
+
+class TravelAgencyApp:
+    def __init__(self):
+        self.app = QApplication(sys.argv)
+        self.db = None
+        self.connect_db()
+        if self.db:
+            self.show_login()
+            sys.exit(self.app.exec_())
+
+    def connect_db(self):
+        try:
+            self.db = mysql.connector.connect(
+                host='localhost',
+                user='root',
+                password='root123',
+                database='travel_agency'
+            )
+        except:
+            pass
+
+    def show_login(self):
+        self.login_window = QWidget()
+        self.login_window.setWindowTitle('Турагентство - Авторизация')
+        self.login_window.setFixedSize(450, 300)
+
+        layout = QVBoxLayout()
+        layout.setSpacing(15)
+        layout.setContentsMargins(40, 40, 40, 40)
+
+        title = QLabel('Вход в систему')
+        title.setAlignment(Qt.AlignCenter)
+        font = title.font()
+        font.setPointSize(18)
+        font.setBold(True)
+        title.setFont(font)
+
+        self.username_input = QLineEdit()
+        self.username_input.setPlaceholderText('Логин')
+
+        self.password_input = QLineEdit()
+        self.password_input.setPlaceholderText('Пароль')
+        self.password_input.setEchoMode(QLineEdit.Password)
+
+        login_btn = QPushButton('Войти')
+        login_btn.clicked.connect(self.check_login)
+        login_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #2196F3;
+                color: white;
+                padding: 12px;
+                font-weight: bold;
+                border: none;
+                border-radius: 5px;
+            }
+            QPushButton:hover {
+                background-color: #0b7dda;
+            }
+        """)
+
+        layout.addWidget(title)
+        layout.addWidget(self.username_input)
+        layout.addWidget(self.password_input)
+        layout.addWidget(login_btn)
+
+
+        self.login_window.setLayout(layout)
+        self.login_window.show()
+
+    def check_login(self):
+        username = self.username_input.text().strip()
+        password = self.password_input.text().strip()
+
+        if not username or not password:
+            QMessageBox.warning(self.login_window, "Ошибка", "Введите логин и пароль")
+            return
+
+        password_hash = hashlib.sha256(password.encode()).hexdigest()
+
+        try:
+            cursor = self.db.cursor(dictionary=True)
+            cursor.execute(
+                "SELECT * FROM users WHERE username = %s AND password_hash = %s",
+                (username, password_hash)
+            )
+            user = cursor.fetchone()
+            cursor.close()
+
+            if user:
+                self.login_window.close()
+                if user['role'] == 'admin':
+                    self.show_admin_panel()
+                else:
+                    self.show_guest_panel()
+            else:
+                QMessageBox.warning(self.login_window, "Ошибка", "Неверный логин или пароль")
+
+        except Error as e:
+            QMessageBox.critical(self.login_window, "Ошибка", f"Ошибка базы данных: {e}")
+
+    def show_guest_panel(self):
+        self.guest_window = QMainWindow()
+        self.guest_window.setWindowTitle('Турагентство - Бронирование тура')
+        self.guest_window.setGeometry(100, 100, 800, 500)
+
+        central_widget = QWidget()
+        self.guest_window.setCentralWidget(central_widget)
+        layout = QVBoxLayout(central_widget)
+
+        title = QLabel('Бронирование тура')
+        title.setAlignment(Qt.AlignCenter)
+        font = title.font()
+        font.setPointSize(14)
+        font.setBold(True)
+        title.setFont(font)
+
+        form_layout = QFormLayout()
+        form_layout.setSpacing(10)
+
+        self.client_name = QLineEdit()
+        self.client_phone = QLineEdit()
+        self.client_email = QLineEdit()
+        self.passport_number = QLineEdit()
+
+        form_layout.addRow('ФИО:', self.client_name)
+        form_layout.addRow('Телефон:', self.client_phone)
+        form_layout.addRow('Email:', self.client_email)
+        form_layout.addRow('Номер паспорта:', self.passport_number)
+
+        tour_label = QLabel('Выберите тур:')
+        self.tour_combo = QComboBox()
+        self.load_tours()
+
+        service_label = QLabel('Дополнительные услуги:')
+        self.services_list = QListWidget()
+        self.services_list.setSelectionMode(QListWidget.MultiSelection)
+        self.load_services()
+
+        submit_btn = QPushButton('Забронировать тур')
+        submit_btn.clicked.connect(self.create_booking)
+        submit_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #2196F3;
+                color: white;
+                padding: 12px;
+                font-weight: bold;
+                font-size: 14px;
+                border: none;
+                border-radius: 5px;
+            }
+            QPushButton:hover {
+                background-color: #0b7dda;
+            }
+        """)
+
+        layout.addWidget(title)
+        layout.addLayout(form_layout)
+        layout.addWidget(tour_label)
+        layout.addWidget(self.tour_combo)
+        layout.addWidget(service_label)
+        layout.addWidget(self.services_list)
+        layout.addWidget(submit_btn)
+
+        self.guest_window.show()
+
+    def show_admin_panel(self):
+        self.admin_window = QMainWindow()
+        self.admin_window.setWindowTitle('Турагентство - Администратор')
+        self.admin_window.setGeometry(100, 100, 900, 600)
+
+        central_widget = QWidget()
+        self.admin_window.setCentralWidget(central_widget)
+        layout = QVBoxLayout(central_widget)
+
+        title = QLabel('Управление бронированиями')
+        title.setAlignment(Qt.AlignCenter)
+        font = title.font()
+        font.setPointSize(16)
+        font.setBold(True)
+        title.setFont(font)
+
+        filter_layout = QHBoxLayout()
+        filter_layout.addWidget(QLabel('Статус:'))
+
+        self.status_filter = QComboBox()
+        self.status_filter.addItem('Все', '')
+        self.status_filter.addItem('Ожидает', 'pending')
+        self.status_filter.addItem('Подтверждено', 'confirmed')
+        self.status_filter.addItem('Оплачено', 'paid')
+        self.status_filter.addItem('Отменено', 'canceled')
+        self.status_filter.currentIndexChanged.connect(self.load_bookings)
+
+        filter_layout.addWidget(self.status_filter)
+        filter_layout.addStretch()
+
+        refresh_btn = QPushButton('Обновить')
+        refresh_btn.clicked.connect(self.load_bookings)
+        filter_layout.addWidget(refresh_btn)
+
+        self.bookings_table = QTableWidget()
+        self.bookings_table.setColumnCount(8)
+        self.bookings_table.setHorizontalHeaderLabels([
+            'ID', 'Клиент', 'Тур', 'Дата бронирования', 'Статус',
+            'Сумма', 'Доп. услуги', 'Действия'
+        ])
+        self.bookings_table.horizontalHeader().setStretchLastSection(True)
+
+        stats_btn = QPushButton('Показать статистику')
+        stats_btn.clicked.connect(self.show_stats)
+        stats_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #4CAF50;
+                color: white;
+                padding: 8px;
+                font-weight: bold;
+                border: none;
+                border-radius: 5px;
+            }
+            QPushButton:hover {
+                background-color: #45a049;
+            }
+        """)
+
+        layout.addWidget(title)
+        layout.addLayout(filter_layout)
+        layout.addWidget(self.bookings_table)
+        layout.addWidget(stats_btn)
+
+        self.admin_window.show()
+        self.load_bookings()
+
+    def load_tours(self):
+        try:
+            cursor = self.db.cursor(dictionary=True)
+            cursor.execute("SELECT * FROM tours ORDER BY destination, tour_name")
+            tours = cursor.fetchall()
+            cursor.close()
+
+            self.tour_combo.clear()
+            for tour in tours:
+                self.tour_combo.addItem(
+                    f"{tour['destination']} - {tour['tour_name']} ({tour['price']} USD)",
+                    tour['tour_id']
+                )
+        except Error as e:
+            QMessageBox.critical(self.guest_window, "Ошибка", f"Не удалось загрузить туры: {e}")
+
+    def load_services(self):
+        try:
+            cursor = self.db.cursor(dictionary=True)
+            cursor.execute("SELECT * FROM additional_services ORDER BY service_name")
+            services = cursor.fetchall()
+            cursor.close()
+
+            self.services_list.clear()
+            for service in services:
+                item = QListWidgetItem(f"{service['service_name']} - {service['price']} USD")
+                item.setData(Qt.UserRole, service['service_id'])
+                self.services_list.addItem(item)
+        except Error as e:
+            QMessageBox.critical(self.guest_window, "Ошибка", f"Не удалось загрузить услуги: {e}")
+
+    def create_booking(self):
+        client_name = self.client_name.text().strip()
+        client_phone = self.client_phone.text().strip()
+        client_email = self.client_email.text().strip()
+        passport_number = self.passport_number.text().strip()
+        tour_id = self.tour_combo.currentData()
+
+        if not all([client_name, client_phone, passport_number]):
+            QMessageBox.warning(self.guest_window, "Ошибка", "Заполните все обязательные поля")
+            return
+
+        if not tour_id:
+            QMessageBox.warning(self.guest_window, "Ошибка", "Выберите тур")
+            return
+
+        try:
+            cursor = self.db.cursor(dictionary=True)
+
+            cursor.execute("SELECT price FROM tours WHERE tour_id = %s", (tour_id,))
+            tour = cursor.fetchone()
+            tour_price = tour['price'] if tour else 0
+
+            cursor.execute(
+                "INSERT INTO customers (full_name, phone, email, passport_number) VALUES (%s, %s, %s, %s)",
+                (client_name, client_phone, client_email, passport_number)
+            )
+            customer_id = cursor.lastrowid
+
+            total_price = tour_price
+
+            selected_services = []
+            for item in self.services_list.selectedItems():
+                service_id = item.data(Qt.UserRole)
+                cursor.execute("SELECT price FROM additional_services WHERE service_id = %s", (service_id,))
+                service = cursor.fetchone()
+                if service:
+                    total_price += service['price']
+                    selected_services.append(service_id)
+
+            cursor.execute(
+                """INSERT INTO bookings (customer_id, tour_id, booking_date, status, total_amount) 
+                   VALUES (%s, %s, NOW(), 'pending', %s)""",
+                (customer_id, tour_id, total_price)
+            )
+            booking_id = cursor.lastrowid
+
+            for service_id in selected_services:
+                cursor.execute(
+                    "INSERT INTO booking_services (booking_id, service_id) VALUES (%s, %s)",
+                    (booking_id, service_id)
+                )
+
+            self.db.commit()
+            cursor.close()
+
+            QMessageBox.information(self.guest_window, "Успех",
+                                    f"Бронирование успешно создано! Номер брони: {booking_id}")
+
+            self.client_name.clear()
+            self.client_phone.clear()
+            self.client_email.clear()
+            self.passport_number.clear()
+            self.services_list.clearSelection()
+
+        except Error as e:
+            QMessageBox.critical(self.guest_window, "Ошибка", f"Ошибка при создании бронирования: {e}")
+
+    def load_bookings(self):
+        try:
+            cursor = self.db.cursor(dictionary=True)
+
+            status_filter = self.status_filter.currentData()
+            if status_filter:
+                cursor.execute("""
+                    SELECT b.*, c.full_name, c.phone, t.destination, t.tour_name,
+                           GROUP_CONCAT(s.service_name SEPARATOR ', ') as services_list
+                    FROM bookings b
+                    JOIN customers c ON b.customer_id = c.customer_id
+                    JOIN tours t ON b.tour_id = t.tour_id
+                    LEFT JOIN booking_services bs ON b.booking_id = bs.booking_id
+                    LEFT JOIN additional_services s ON bs.service_id = s.service_id
+                    WHERE b.status = %s
+                    GROUP BY b.booking_id
+                    ORDER BY b.booking_date DESC
+                """, (status_filter,))
+            else:
+                cursor.execute("""
+                    SELECT b.*, c.full_name, c.phone, t.destination, t.tour_name,
+                           GROUP_CONCAT(s.service_name SEPARATOR ', ') as services_list
+                    FROM bookings b
+                    JOIN customers c ON b.customer_id = c.customer_id
+                    JOIN tours t ON b.tour_id = t.tour_id
+                    LEFT JOIN booking_services bs ON b.booking_id = bs.booking_id
+                    LEFT JOIN additional_services s ON bs.service_id = s.service_id
+                    GROUP BY b.booking_id
+                    ORDER BY b.booking_date DESC
+                """)
+
+            bookings = cursor.fetchall()
+            cursor.close()
+
+            self.bookings_table.setRowCount(len(bookings))
+
+            status_translation = {
+                'pending': 'Ожидает',
+                'confirmed': 'Подтверждено',
+                'paid': 'Оплачено',
+                'canceled': 'Отменено'
+            }
+
+            for row, booking in enumerate(bookings):
+                self.bookings_table.setItem(row, 0, QTableWidgetItem(str(booking['booking_id'])))
+                self.bookings_table.setItem(row, 1, QTableWidgetItem(booking['full_name']))
+                self.bookings_table.setItem(row, 2,
+                                            QTableWidgetItem(f"{booking['destination']} - {booking['tour_name']}"))
+
+                date_item = QTableWidgetItem(str(booking['booking_date'])[:10])
+                self.bookings_table.setItem(row, 3, date_item)
+
+                status_text = status_translation.get(booking['status'], booking['status'])
+                status_item = QTableWidgetItem(status_text)
+                if booking['status'] == 'pending':
+                    status_item.setForeground(QColor('orange'))
+                elif booking['status'] == 'confirmed':
+                    status_item.setForeground(QColor('blue'))
+                elif booking['status'] == 'paid':
+                    status_item.setForeground(QColor('green'))
+                elif booking['status'] == 'canceled':
+                    status_item.setForeground(QColor('red'))
+                self.bookings_table.setItem(row, 4, status_item)
+
+                price_item = QTableWidgetItem(f"{booking['total_amount']} USD")
+                self.bookings_table.setItem(row, 5, price_item)
+
+                services_item = QTableWidgetItem(booking['services_list'] or "Нет")
+                self.bookings_table.setItem(row, 6, services_item)
+
+                actions_widget = QWidget()
+                actions_layout = QHBoxLayout(actions_widget)
+                actions_layout.setContentsMargins(0, 0, 0, 0)
+
+                btn_style = "padding: 5px;"
+
+                if booking['status'] == 'pending':
+                    confirm_btn = QPushButton('Подтвердить')
+                    confirm_btn.setStyleSheet(btn_style)
+                    confirm_btn.clicked.connect(
+                        lambda checked, bid=booking['booking_id']: self.update_booking_status(bid, 'confirmed'))
+
+                    cancel_btn = QPushButton('Отменить')
+                    cancel_btn.setStyleSheet(btn_style)
+                    cancel_btn.clicked.connect(
+                        lambda checked, bid=booking['booking_id']: self.update_booking_status(bid, 'canceled'))
+
+                    actions_layout.addWidget(confirm_btn)
+                    actions_layout.addWidget(cancel_btn)
+
+                elif booking['status'] == 'confirmed':
+                    paid_btn = QPushButton('Оплачено')
+                    paid_btn.setStyleSheet(btn_style)
+                    paid_btn.clicked.connect(
+                        lambda checked, bid=booking['booking_id']: self.update_booking_status(bid, 'paid'))
+                    actions_layout.addWidget(paid_btn)
+
+                self.bookings_table.setCellWidget(row, 7, actions_widget)
+
+            self.bookings_table.resizeColumnsToContents()
+
+        except Error as e:
+            QMessageBox.critical(self.admin_window, "Ошибка", f"Ошибка загрузки бронирований: {e}")
+
+    def update_booking_status(self, booking_id, status):
+        try:
+            cursor = self.db.cursor()
+            cursor.execute(
+                "UPDATE bookings SET status = %s WHERE booking_id = %s",
+                (status, booking_id)
+            )
+
+            self.db.commit()
+            cursor.close()
+
+            status_names = {
+                'confirmed': 'Подтверждено',
+                'canceled': 'Отменено',
+                'paid': 'Оплачено'
+            }
+
+            QMessageBox.information(self.admin_window, "Успех",
+                                    f"Статус бронирования обновлен на '{status_names.get(status, status)}'")
+            self.load_bookings()
+
+        except Error as e:
+            QMessageBox.critical(self.admin_window, "Ошибка", f"Ошибка обновления статуса: {e}")
+
+    def show_stats(self):
+        try:
+            cursor = self.db.cursor(dictionary=True)
+
+            cursor.execute("SELECT COUNT(*) as total FROM bookings")
+            total = cursor.fetchone()['total']
+
+            cursor.execute("SELECT COUNT(*) as pending FROM bookings WHERE status = 'pending'")
+            pending = cursor.fetchone()['pending']
+
+            cursor.execute("SELECT COUNT(*) as confirmed FROM bookings WHERE status = 'confirmed'")
+            confirmed = cursor.fetchone()['confirmed']
+
+            cursor.execute("SELECT COUNT(*) as paid FROM bookings WHERE status = 'paid'")
+            paid = cursor.fetchone()['paid']
+
+            cursor.execute("SELECT COUNT(*) as canceled FROM bookings WHERE status = 'canceled'")
+            canceled = cursor.fetchone()['canceled']
+
+            cursor.execute("""
+                SELECT 
+                    SUM(total_amount) as total_revenue,
+                    AVG(total_amount) as avg_booking,
+                    MIN(total_amount) as min_booking,
+                    MAX(total_amount) as max_booking
+                FROM bookings
+                WHERE status IN ('confirmed', 'paid')
+            """)
+            result = cursor.fetchone()
+
+            if result:
+                avg_booking = result['avg_booking'] if result['avg_booking'] else 0
+                total_revenue = result['total_revenue'] if result['total_revenue'] else 0
+                min_booking = result['min_booking'] if result['min_booking'] else 0
+                max_booking = result['max_booking'] if result['max_booking'] else 0
+            else:
+                avg_booking = 0
+                total_revenue = 0
+                min_booking = 0
+                max_booking = 0
+
+            cursor.execute("""
+                SELECT t.destination, COUNT(b.booking_id) as booking_count
+                FROM tours t
+                LEFT JOIN bookings b ON t.tour_id = b.tour_id AND b.status IN ('confirmed', 'paid')
+                GROUP BY t.tour_id
+                ORDER BY booking_count DESC
+                LIMIT 5
+            """)
+            popular_tours = cursor.fetchall()
+
+            cursor.close()
+
+            stats_text = f"""
+            Статистика турагентства:
+
+            Всего бронирований: {total}
+            Ожидают подтверждения: {pending}
+            Подтверждено: {confirmed}
+            Оплачено: {paid}
+            Отменено: {canceled}
+
+            Общая выручка: {total_revenue:.2f} USD
+            Средний чек: {avg_booking:.2f} USD
+            Минимальный заказ: {min_booking:.2f} USD
+            Максимальный заказ: {max_booking:.2f} USD
+
+            Популярные направления:
+            """
+
+            for tour in popular_tours:
+                stats_text += f"\n{tour['destination']}: {tour['booking_count']} бронирований"
+
+            QMessageBox.information(self.admin_window, "Статистика", stats_text)
+
+        except Error as e:
+            QMessageBox.critical(self.admin_window, "Ошибка", f"Ошибка получения статистики: {e}")
+
+
+if __name__ == '__main__':
+    TravelAgencyApp()
